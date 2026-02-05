@@ -1,0 +1,65 @@
+# Rocket.Chat LLM Bot
+
+Bot en Python para Rocket.Chat con dos capacidades:
+
+1. **Responder preguntas usando un LLM (OpenAI)** cuando el usuario le escribe por mensaje directo.
+2. **Leer y resumir un canal por fecha** con el comando `resumen`.
+
+## Requisitos
+
+- Python 3.10+
+- Un usuario bot en Rocket.Chat
+- API Key de OpenAI
+
+## Configuración
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+Variables de entorno:
+
+```bash
+export ROCKETCHAT_URL="https://tu-servidor-rocketchat"
+export ROCKETCHAT_USER="bot.user"
+export ROCKETCHAT_PASSWORD="tu_password"
+export OPENAI_API_KEY="sk-..."
+export OPENAI_MODEL="gpt-4o-mini"   # opcional
+export BOT_POLL_INTERVAL="8"         # opcional, segundos
+```
+
+## Uso
+
+Ejecuta el bot:
+
+```bash
+python bot.py
+```
+
+### Modo preguntas
+
+Envía un mensaje directo al bot. Cualquier texto que no sea comando `resumen` será tratado como una pregunta y respondido por el LLM.
+
+### Modo resumen de canal
+
+Envíale por DM este comando:
+
+```text
+resumen #general 2026-02-05
+```
+
+Formato: `resumen #<canal> <YYYY-MM-DD>`
+
+El bot buscará mensajes de ese canal para ese día (UTC) y devolverá un resumen con:
+
+- temas principales,
+- decisiones,
+- pendientes,
+- riesgos.
+
+## Notas
+
+- El bot procesa los DMs con polling (`im.list` + `im.history`).
+- Si quieres leer canales privados, habría que ampliar el cliente para usar `groups.info`/`groups.history`.
