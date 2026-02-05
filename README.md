@@ -3,7 +3,8 @@
 Bot en Python para Rocket.Chat con dos capacidades:
 
 1. **Responder preguntas usando un LLM (OpenAI)** cuando el usuario le escribe por mensaje directo.
-2. **Leer y resumir un canal por fecha** con el comando `resumen`.
+2. **Responder en canales** cuando mencionan al bot (por ejemplo, `@bot.user`).
+3. **Leer y resumir un canal por fecha** con el comando `resumen`.
 
 ## Requisitos
 
@@ -40,9 +41,12 @@ Ejecuta el bot:
 python bot.py
 ```
 
-### Modo preguntas
+### Modo preguntas (DM y menciones en canales)
 
-Envía un mensaje directo al bot. Cualquier texto que no sea comando `resumen` será tratado como una pregunta y respondido por el LLM.
+- **DM**: envía un mensaje directo al bot.
+- **Canales**: menciona al bot (`@<usuario_del_bot>`) en un canal donde esté agregado.
+
+Cualquier texto que no sea comando `resumen` será tratado como una pregunta y respondido por el LLM.
 
 ### Modo resumen de canal
 
@@ -63,6 +67,7 @@ El bot buscará mensajes de ese canal para ese día (UTC) y devolverá un resume
 
 ## Notas
 
-- El bot procesa los DMs con polling (`im.list` + `im.history`).
+- El bot procesa DMs y canales con polling (`im.list`/`im.history` y `channels.list.joined`/`channels.history`).
+- Al iniciar, solo responde mensajes nuevos desde el momento de conexión (no recorre histórico completo).
 - Si OpenAI responde 429/5xx, el bot hace reintentos con backoff exponencial y responde un mensaje de fallback si se agotan los intentos.
 - Si quieres leer canales privados, habría que ampliar el cliente para usar `groups.info`/`groups.history`.

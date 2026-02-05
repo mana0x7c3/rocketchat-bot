@@ -111,6 +111,14 @@ class RocketChatClient:
         payload = self._get("channels.history", params)
         return payload.get("messages", [])
 
+    def list_joined_channels(self) -> List[Dict[str, Any]]:
+        payload = self._get("channels.list.joined")
+        return payload.get("channels", [])
+
+    def channel_history(self, room_id: str, count: int = 30) -> List[Dict[str, Any]]:
+        payload = self._get("channels.history", {"roomId": room_id, "count": count})
+        return payload.get("messages", [])
+
 
 class OpenAIClient:
     def __init__(self, api_key: str, model: str = "gpt-4o-mini") -> None:
@@ -210,6 +218,28 @@ def parse_summary_command(text: str) -> Optional[SummaryRequest]:
     return SummaryRequest(channel_name=channel_name, date=date)
 
 
+def should_respond_in_channel(message_text: str, bot_username: str) -> bool:
+    normalized_text = message_text.lower()
+    mention = f"@{bot_username.lower()}"
+    return mention in normalized_text
+
+
+def message_is_new_enough(message: Dict[str, Any], startup_time: dt.datetime) -> bool:
+    ts = message.get("ts", "")
+    if not isinstance(ts, str) or not ts:
+        return False
+
+    try:
+        message_dt = dt.datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+
+    if message_dt.tzinfo is None:
+        message_dt = message_dt.replace(tzinfo=dt.timezone.utc)
+
+    return message_dt >= startup_time
+
+
 def handle_user_message(
     text: str,
     rocket: RocketChatClient,
@@ -239,8 +269,9 @@ def main() -> None:
 
     rocket.login()
     seen_message_ids = set()
+    startup_time = dt.datetime.now(dt.timezone.utc)
 
-    logger.info("Bot iniciado. Escuchando mensajes directos...")
+    logger.info("Bot iniciado. Escuchando DMs y menciones en canales...")
     while True:
         try:
             for room in rocket.list_im_rooms():
@@ -251,6 +282,10 @@ def main() -> None:
                 for message in reversed(rocket.im_history(room_id, count=20)):
                     message_id = message.get("_id")
                     if not message_id or message_id in seen_message_ids:
+                        continue
+
+                    if not message_is_new_enough(message, startup_time):
+                        seen_message_ids.add(message_id)
                         continue
 
                     sender_id = message.get("u", {}).get("_id")
@@ -278,6 +313,52 @@ def main() -> None:
                         rocket.post_message(room_id, response)
                     except Exception as exc:
                         logger.exception("No se pudo publicar respuesta en room %s: %s", room_id, exc)
+
+                    seen_message_ids.add(message_id)
+
+            for channel in rocket.list_joined_channels():
+                room_id = channel.get("_id")
+                if not room_id:
+                    continue
+
+                for message in reversed(rocket.channel_history(room_id, count=20)):
+                    message_id = message.get("_id")
+                    if not message_id or message_id in seen_message_ids:
+                        continue
+
+                    if not message_is_new_enough(message, startup_time):
+                        seen_message_ids.add(message_id)
+                        continue
+
+                    sender_id = message.get("u", {}).get("_id")
+                    if sender_id == rocket.user_id:
+                        seen_message_ids.add(message_id)
+                        continue
+
+                    text = message.get("msg", "").strip()
+                    if not text:
+                        seen_message_ids.add(message_id)
+                        continue
+
+                    if not should_respond_in_channel(text, rocket.username):
+                        seen_message_ids.add(message_id)
+                        continue
+
+                    logger.info("Mención recibida en canal %s: %s", room_id, text)
+
+                    try:
+                        response = handle_user_message(text, rocket, llm)
+                    except Exception as exc:
+                        logger.exception("Error respondiendo mención %s: %s", message_id, exc)
+                        response = (
+                            "Perdón, tuve un problema temporal al consultar el modelo. "
+                            "Intenta nuevamente en unos segundos."
+                        )
+
+                    try:
+                        rocket.post_message(room_id, response)
+                    except Exception as exc:
+                        logger.exception("No se pudo publicar respuesta en canal %s: %s", room_id, exc)
 
                     seen_message_ids.add(message_id)
 
