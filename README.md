@@ -28,6 +28,8 @@ export ROCKETCHAT_PASSWORD="tu_password"
 export OPENAI_API_KEY="sk-..."
 export OPENAI_MODEL="gpt-4o-mini"   # opcional
 export BOT_POLL_INTERVAL="8"         # opcional, segundos
+export OPENAI_MAX_RETRIES="3"        # opcional
+export OPENAI_RETRY_BASE_SECONDS="1.5"  # opcional
 ```
 
 ## Uso
@@ -62,4 +64,5 @@ El bot buscará mensajes de ese canal para ese día (UTC) y devolverá un resume
 ## Notas
 
 - El bot procesa los DMs con polling (`im.list` + `im.history`).
+- Si OpenAI responde 429/5xx, el bot hace reintentos con backoff exponencial y responde un mensaje de fallback si se agotan los intentos.
 - Si quieres leer canales privados, habría que ampliar el cliente para usar `groups.info`/`groups.history`.

@@ -6,12 +6,12 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 
-
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO"),
     format="%(asctime)s [%(levelname)s] %(message)s",
 )
 logger = logging.getLogger("rocketchat-llm-bot")
+
 
 def _requests_module():
     import requests
@@ -116,27 +116,53 @@ class OpenAIClient:
     def __init__(self, api_key: str, model: str = "gpt-4o-mini") -> None:
         self.api_key = api_key
         self.model = model
+        self.max_retries = int(os.getenv("OPENAI_MAX_RETRIES", "3"))
+        self.base_retry_seconds = float(os.getenv("OPENAI_RETRY_BASE_SECONDS", "1.5"))
 
     def _chat(self, system_prompt: str, user_prompt: str) -> str:
-        response = _requests_module().post(
-            "https://api.openai.com/v1/chat/completions",
-            headers={
-                "Authorization": f"Bearer {self.api_key}",
-                "Content-Type": "application/json",
-            },
-            json={
-                "model": self.model,
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-                "temperature": 0.2,
-            },
-            timeout=60,
-        )
-        response.raise_for_status()
-        payload = response.json()
-        return payload["choices"][0]["message"]["content"].strip()
+        requests = _requests_module()
+
+        for attempt in range(self.max_retries + 1):
+            response = requests.post(
+                "https://api.openai.com/v1/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {self.api_key}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": self.model,
+                    "messages": [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    "temperature": 0.2,
+                },
+                timeout=60,
+            )
+
+            if response.status_code == 429 or 500 <= response.status_code < 600:
+                if attempt < self.max_retries:
+                    retry_after = response.headers.get("Retry-After")
+                    if retry_after is not None:
+                        sleep_seconds = float(retry_after)
+                    else:
+                        sleep_seconds = self.base_retry_seconds * (2**attempt)
+
+                    logger.warning(
+                        "OpenAI devolvió %s. Reintentando en %.1fs (intento %s/%s).",
+                        response.status_code,
+                        sleep_seconds,
+                        attempt + 1,
+                        self.max_retries,
+                    )
+                    time.sleep(sleep_seconds)
+                    continue
+
+            response.raise_for_status()
+            payload = response.json()
+            return payload["choices"][0]["message"]["content"].strip()
+
+        raise RuntimeError("No se pudo obtener respuesta del LLM luego de varios reintentos")
 
     def answer_question(self, question: str) -> str:
         return self._chat(
@@ -227,18 +253,33 @@ def main() -> None:
                     if not message_id or message_id in seen_message_ids:
                         continue
 
-                    seen_message_ids.add(message_id)
                     sender_id = message.get("u", {}).get("_id")
                     if sender_id == rocket.user_id:
+                        seen_message_ids.add(message_id)
                         continue
 
                     text = message.get("msg", "").strip()
                     if not text:
+                        seen_message_ids.add(message_id)
                         continue
 
                     logger.info("Mensaje recibido en room %s: %s", room_id, text)
-                    response = handle_user_message(text, rocket, llm)
-                    rocket.post_message(room_id, response)
+
+                    try:
+                        response = handle_user_message(text, rocket, llm)
+                    except Exception as exc:
+                        logger.exception("Error respondiendo mensaje %s: %s", message_id, exc)
+                        response = (
+                            "Perdón, tuve un problema temporal al consultar el modelo. "
+                            "Intenta nuevamente en unos segundos."
+                        )
+
+                    try:
+                        rocket.post_message(room_id, response)
+                    except Exception as exc:
+                        logger.exception("No se pudo publicar respuesta en room %s: %s", room_id, exc)
+
+                    seen_message_ids.add(message_id)
 
         except Exception as exc:
             logger.exception("Error procesando mensajes: %s", exc)
